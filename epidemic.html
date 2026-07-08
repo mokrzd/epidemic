@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Симуляция эпидемии — SIR-модель</title>
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    background: #0f1419;
+    color: #e4e6eb;
+    min-height: 100vh;
+    padding: 20px;
+  }
+  h1 {
+    text-align: center;
+    font-size: 26px;
+    margin-bottom: 6px;
+    background: linear-gradient(90deg, #4fc3f7, #ff7e7e, #81c784);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .subtitle { text-align: center; color: #8b949e; margin-bottom: 22px; font-size: 13px; }
+
+  .app { max-width: 1280px; margin: 0 auto; display: grid; grid-template-columns: 1fr 320px; gap: 18px; }
+
+  .canvas-wrap {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 12px;
+    padding: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    align-self: start;
+  }
+  canvas {
+    display: block;
+    background: #0d1117;
+    border-radius: 8px;
+    width: 100%;
+    height: auto;
+    cursor: crosshair;
+    align-self: start;
+  }
+
+  .sidebar { display: flex; flex-direction: column; gap: 16px; }
+
+  .panel {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 12px;
+    padding: 16px;
+  }
+  .panel h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #8b949e; margin-bottom: 12px; }
+
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    flex: 1;
+    min-width: 90px;
+    padding: 10px 14px;
+    border: 1px solid #30363d;
+    background: #21262d;
+    color: #e4e6eb;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    transition: all 0.15s;
+  }
+  .btn:hover { background: #30363d; transform: translateY(-1px); }
+  .btn.primary { background: #238636; border-color: #2ea043; }
+  .btn.primary:hover { background: #2ea043; }
+  .btn.danger { background: #da3633; border-color: #f85149; }
+  .btn.danger:hover { background: #f85149; }
+
+  .slider-row { margin-bottom: 12px; }
+  .slider-row:last-child { margin-bottom: 0; }
+  .slider-label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 5px; }
+  .slider-label .val { color: #4fc3f7; font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #4fc3f7; }
+
+  .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat {
+    background: #21262d;
+    border-radius: 8px;
+    padding: 10px 12px;
+    border-left: 3px solid #555;
+  }
+  .stat .num { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .lbl { font-size: 11px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.5px; }
+  .stat.s { border-left-color: #4fc3f7; }  .stat.s .num { color: #4fc3f7; }
+  .stat.i { border-left-color: #ff7e7e; }  .stat.i .num { color: #ff7e7e; }
+  .stat.r { border-left-color: #81c784; }  .stat.r .num { color: #81c784; }
+  .stat.d { border-left-color: #b0b0b0; }  .stat.d .num { color: #b0b0b0; }
+
+  .chart { width: 100%; height: 110px; background: #0d1117; border-radius: 8px; }
+
+  .legend { display: flex; gap: 14px; justify-content: center; font-size: 12px; margin-top: 8px; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+
+  .inspector {
+    background: #0d1117;
+    border: 1px dashed #30363d;
+    border-radius: 8px;
+    padding: 10px;
+    font-size: 12px;
+    font-family: "Cascadia Code", "Consolas", monospace;
+    color: #8b949e;
+    min-height: 42px;
+  }
+  .inspector .key { color: #4fc3f7; }
+  .inspector .val { color: #e4e6eb; }
+  .inspector b { color: #ff7e7e; }
+
+  .progress { height: 8px; background: #21262d; border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .progress > div { height: 100%; background: linear-gradient(90deg, #ff7e7e, #81c784); transition: width 0.2s; }
+
+  @media (max-width: 900px) {
+    .app { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1>Симуляция эпидемии</h1>
+  <p class="subtitle">SIR-модель · кликните по полю, чтобы заразить точку · наведите курсор, чтобы осмотреть человека</p>
+
+  <div class="app">
+    <!-- Поле -->
+    <div class="canvas-wrap">
+      <canvas ref="canvas" width="900" height="600"
+              @click="onCanvasClick"
+              @mousemove="onCanvasMove"
+              @mouseleave="hovered = null"></canvas>
+      <div class="legend">
+        <span><i style="background:#4fc3f7"></i> Здоровые (S)</span>
+        <span><i style="background:#ff7e7e"></i> Больные (I)</span>
+        <span><i style="background:#81c784"></i> Выздоровевшие (R)</span>
+        <span><i style="background:#b0b0b0"></i> Погибшие (D)</span>
+      </div>
+    </div>
+
+    <!-- Боковая панель -->
+    <div class="sidebar">
+      <!-- Управление -->
+      <div class="panel">
+        <h3>Управление</h3>
+        <div class="controls">
+          <button class="btn primary" @click="toggleRun">{{ running ? '⏸ Пауза' : '▶ Старт' }}</button>
+          <button class="btn" @click="step">⏭ Шаг</button>
+          <button class="btn danger" @click="reset">⟲ Сброс</button>
+        </div>
+      </div>
+
+      <!-- Параметры -->
+      <div class="panel">
+        <h3>Параметры модели</h3>
+        <div class="slider-row">
+          <div class="slider-label"><span>Население</span><span class="val">{{ params.population }}</span></div>
+          <input type="range" min="50" max="400" step="10" v-model.number="params.population" @change="reset">
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>Радиус заражения</span><span class="val">{{ params.infectionRadius }} px</span></div>
+          <input type="range" min="5" max="40" step="1" v-model.number="params.infectionRadius">
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>Шанс заражения</span><span class="val">{{ (params.infectionChance*100).toFixed(0) }}%</span></div>
+          <input type="range" min="0" max="100" step="5" v-model.number="pctChance" @input="params.infectionChance = pctChance/100">
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>Длительность болезни</span><span class="val">{{ params.recoveryTime }} сек</span></div>
+          <input type="range" min="3" max="30" step="1" v-model.number="params.recoveryTime">
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>Смертность</span><span class="val">{{ (params.deathRate*100).toFixed(1) }}%</span></div>
+          <input type="range" min="0" max="30" step="1" v-model.number="pctDeath" @input="params.deathRate = pctDeath/100">
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>Скорость точек</span><span class="val">{{ params.speed.toFixed(1) }}</span></div>
+          <input type="range" min="0" max="3" step="0.1" v-model.number="params.speed">
+        </div>
+      </div>
+
+      <!-- Статистика -->
+      <div class="panel">
+        <h3>Статистика (тик {{ tick }})</h3>
+        <div class="stats-grid">
+          <div class="stat s"><div class="num">{{ stats.susceptible }}</div><div class="lbl">Здоровые</div></div>
+          <div class="stat i"><div class="num">{{ stats.infected }}</div><div class="lbl">Больные</div></div>
+          <div class="stat r"><div class="num">{{ stats.recovered }}</div><div class="lbl">Иммунитет</div></div>
+          <div class="stat d"><div class="num">{{ stats.dead }}</div><div class="lbl">Погибшие</div></div>
+        </div>
+        <div class="progress"><div :style="{width: progressPct + '%'}"></div></div>
+      </div>
+
+      <!-- Инспектор объекта -->
+      <div class="panel">
+        <h3>Инспектор объекта</h3>
+        <div class="inspector" v-html="inspectorText"></div>
+      </div>
+
+      <!-- График -->
+      <div class="panel">
+        <h3>Динамика во времени</h3>
+        <canvas ref="chart" class="chart" width="560" height="110"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// Класс 1: Virus
+class Virus {
+  constructor({ infectionRadius = 14, infectionChance = 0.35,
+                recoveryTime = 10, deathRate = 0.05 } = {}) {
+    this.infectionRadius  = infectionRadius;   // px, радиус передачи
+    this.infectionChance  = infectionChance;   // 0..1, вероятность за шаг
+    this.recoveryTime     = recoveryTime;      // сек до исхода
+    this.deathRate        = deathRate;         // 0..1, летальность
+  }
+  // Попытка заразить здорового человека при контакте с больным
+  attemptInfection() {
+    return Math.random() < this.infectionChance;
+  }
+  // Исход болезни: true — выздоровление, false — смерть
+  resolveOutcome() {
+    return Math.random() >= this.deathRate;
+  }
+  // Радиус с учётом размеров canvases
+  get radius() { return this.infectionRadius; }
+}
+
+// Класс 2: Person
+const STATE = Object.freeze({ SUSCEPTIBLE: 0, INFECTED: 1, RECOVERED: 2, DEAD: 3 });
+const STATE_COLORS = ['#4fc3f7', '#ff7e7e', '#81c784', '#b0b0b0'];
+const STATE_NAMES  = ['Здоров',   'Болен',   'Выздоровел','Погиб'];
+
+class Person {
+  constructor(id, x, y) {
+    this.id    = id;
+    this.x     = x;
+    this.y     = y;
+    const ang  = Math.random() * Math.PI * 2;
+    this.vx    = Math.cos(ang);
+    this.vy    = Math.sin(ang);
+    this.state = STATE.SUSCEPTIBLE;
+    this.infectedAt = null;   // тик заражения
+    this.size  = 4;           // радиус отрисовки
+  }
+  // Заражение
+  infect(tick) {
+    if (this.state !== STATE.SUSCEPTIBLE) return false;
+    this.state = STATE.INFECTED;
+    this.infectedAt = tick;
+    return true;
+  }
+  // Проверка завершения болезни
+  update(virus, tick) {
+    if (this.state !== STATE.INFECTED) return;
+    const elapsed = tick - this.infectedAt;
+    if (elapsed >= virus.recoveryTime) {
+      this.state = virus.resolveOutcome() ? STATE.RECOVERED : STATE.DEAD;
+    }
+  }
+  // Физика
+  move(width, height, speed) {
+    if (this.state === STATE.DEAD) return;
+    this.x += this.vx * speed;
+    this.y += this.vy * speed;
+    if (this.x < this.size)        { this.x = this.size;        this.vx = -this.vx; }
+    if (this.x > width - this.size){ this.x = width - this.size; this.vx = -this.vx; }
+    if (this.y < this.size)        { this.y = this.size;        this.vy = -this.vy; }
+    if (this.y > height - this.size){ this.y = height - this.size; this.vy = -this.vy; }
+  }
+  // Дистанция до другого человека
+  distanceTo(other) {
+    return Math.hypot(this.x - other.x, this.y - other.y);
+  }
+  get color()  { return STATE_COLORS[this.state]; }
+  get label()  { return STATE_NAMES[this.state]; }
+  get alive()  { return this.state !== STATE.DEAD; }
+  get isInfected() { return this.state === STATE.INFECTED; }
+}
+
+// Класс 3: Statistics
+class Statistics {
+  constructor() { this.reset(); }
+  reset() {
+    this.history = [];          // [{s,i,r,d, tick}]
+    this.totalEverInfected = 0; // сколько вообще болело
+  }
+  // Пересчёт по текущей популяции
+  recompute(people, tick) {
+    let s = 0, i = 0, r = 0, d = 0;
+    for (const p of people) {
+      if (p.state === STATE.SUSCEPTIBLE) s++;
+      else if (p.state === STATE.INFECTED) i++;
+      else if (p.state === STATE.RECOVERED) r++;
+      else d++;
+    }
+    const snapshot = { s, i, r, d, tick };
+    this.history.push(snapshot);
+    // Ограничиваем длину истории для производительности графика
+    if (this.history.length > 2000) this.history.shift();
+    return snapshot;
+  }
+  get current() { return this.history[this.history.length - 1] || { s:0, i:0, r:0, d:0 }; }
+  // Пик заражённых для масштаба графика
+  get peakInfected() {
+    return this.history.reduce((m, h) => Math.max(m, h.i), 1);
+  }
+}
+
+// Класс 4: Simulation
+class Simulation {
+  constructor(virus, stats) {
+    this.virus  = virus;
+    this.stats  = stats;
+    this.people = [];
+    this.width  = 900;
+    this.height = 600;
+    this.tick   = 0;        // время модели в "секундах"
+    this.running = false;
+  }
+  // Создание населения
+  populate(count) {
+    this.people = [];
+    for (let i = 0; i < count; i++) {
+      const x = 10 + Math.random() * (this.width - 20);
+      const y = 10 + Math.random() * (this.height - 20);
+      this.people.push(new Person(i, x, y));
+    }
+    // Заражаем «нулевого пациента» в центре
+    if (this.people.length) this.people[0].infect(0);
+    this.tick = 0;
+    this.stats.reset();
+    this.stats.recompute(this.people, this.tick);
+  }
+  // Заражение точки по клику (для интерактивности)
+  infectAt(mx, my) {
+    let best = null, bestDist = Infinity;
+    for (const p of this.people) {
+      const d = Math.hypot(p.x - mx, p.y - my);
+      if (d < bestDist) { bestDist = d; best = p; }
+    }
+    if (best) best.infect(this.tick);
+  }
+  // Один шаг симуляции: движение → контакты → обновление состояния
+  step(dt, speed) {
+    this.tick += dt;
+    // 1. Движение
+    for (const p of this.people) p.move(this.width, this.height, speed * dt * 60);
+    // 2. Обновление исходов болезни
+    for (const p of this.people) p.update(this.virus, this.tick);
+    // 3. Передача инфекции (каждый больной пытается заразить соседей)
+    const infected = this.people.filter(p => p.isInfected);
+    const R = this.virus.radius;
+    const R2 = R * R;
+    for (const sick of infected) {
+      for (const target of this.people) {
+        if (target.state !== STATE.SUSCEPTIBLE) continue;
+        const dx = target.x - sick.x, dy = target.y - sick.y;
+        if (dx*dx + dy*dy <= R2) {
+          if (this.virus.attemptInfection()) {
+            target.infect(this.tick);
+            this.stats.totalEverInfected++;
+          }
+        }
+      }
+    }
+    this.stats.recompute(this.people, this.tick);
+  }
+  // Поиск человека под курсором (для инспектора)
+  findNear(mx, my, tol = 12) {
+    let best = null, bestDist = tol;
+    for (const p of this.people) {
+      const d = Math.hypot(p.x - mx, p.y - my);
+      if (d <= bestDist) { bestDist = d; best = p; }
+    }
+    return best;
+  }
+}
+
+
+const { createApp, ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
+
+createApp({
+  setup() {
+    const canvas = ref(null);
+    const chart  = ref(null);
+    const ctx    = ref(null);
+    const chartCtx = ref(null);
+
+    // Параметры модели
+    const params = reactive({
+      population: 200,
+      infectionRadius: 14,
+      infectionChance: 0.35,
+      recoveryTime: 10,
+      deathRate: 0.05,
+      speed: 1.0,
+    });
+    const pctChance = ref(35);
+    const pctDeath  = ref(5);
+
+    // Создаём объекты доменной модели
+    const virus = new Virus();
+    const stats = new Statistics();
+    const sim   = new Simulation(virus, stats);
+
+    const running  = ref(false);
+    const tick     = ref(0);
+    const stats_   = reactive({ susceptible:0, infected:0, recovered:0, dead:0 });
+    const hovered  = ref(null);
+
+    let rafId = null;
+    let lastTime = 0;
+
+    //Цикл анимации
+    function loop(now) {
+      if (!running.value) return;
+      if (!lastTime) lastTime = now;
+      const dt = Math.min((now - lastTime) / 1000, 0.05); // секунды, с ограничением
+      lastTime = now;
+
+      sim.step(dt, params.speed);
+      syncUI();
+      render();
+
+      rafId = requestAnimationFrame(loop);
+    }
+
+    //Синхронизация модели
+    function syncUI() {
+      const c = stats.current;
+      stats_.susceptible = c.s;
+      stats_.infected    = c.i;
+      stats_.recovered   = c.r;
+      stats_.dead        = c.d;
+      tick.value = Math.floor(sim.tick);
+    }
+
+    //Отрисовка поля
+    function render() {
+      const c = ctx.value; if (!c) return;
+      c.clearRect(0, 0, sim.width, sim.height);
+
+      // Аура заражения вокруг больных
+      c.save();
+      for (const p of sim.people) {
+        if (p.isInfected) {
+          const g = c.createRadialGradient(p.x, p.y, 2, p.x, p.y, virus.radius);
+          g.addColorStop(0, 'rgba(255,126,126,0.25)');
+          g.addColorStop(1, 'rgba(255,126,126,0)');
+          c.fillStyle = g;
+          c.beginPath();
+          c.arc(p.x, p.y, virus.radius, 0, Math.PI*2);
+          c.fill();
+        }
+      }
+      c.restore();
+
+      // Точки людей
+      for (const p of sim.people) {
+        c.beginPath();
+        c.arc(p.x, p.y, p.size, 0, Math.PI*2);
+        c.fillStyle = p.color;
+        c.fill();
+        if (p.state === STATE.DEAD) {
+          c.strokeStyle = 'rgba(255,255,255,0.25)';
+          c.lineWidth = 1;
+          c.stroke();
+        }
+      }
+
+      // Подсветка наведённого человека
+      if (hovered.value) {
+        const p = hovered.value;
+        c.strokeStyle = '#ffffff';
+        c.lineWidth = 2;
+        c.beginPath();
+        c.arc(p.x, p.y, p.size + 4, 0, Math.PI*2);
+        c.stroke();
+        // Линия-указатель состояния
+        c.fillStyle = '#fff';
+        c.font = '11px monospace';
+        c.fillText(`#${p.id} ${p.label}`, p.x + 10, p.y - 8);
+      }
+    }
+
+    //Отрисовка графика динамики 
+    function renderChart() {
+      const c = chartCtx.value; if (!c) return;
+      const W = c.canvas.width, H = c.canvas.height;
+      c.clearRect(0, 0, W, H);
+      const hist = stats.history;
+      if (hist.length < 2) return;
+
+      const n = hist.length;
+      const maxY = Math.max(stats.peakInfected, 1);
+      const series = [
+        { key:'s', color:'#4fc3f7' },
+        { key:'i', color:'#ff7e7e' },
+        { key:'r', color:'#81c784' },
+        { key:'d', color:'#b0b0b0' },
+      ];
+      for (const ser of series) {
+        c.beginPath();
+        c.strokeStyle = ser.color;
+        c.lineWidth = 1.5;
+        for (let k = 0; k < n; k++) {
+          const x = (k / (n - 1)) * W;
+          const y = H - (hist[k][ser.key] / maxY) * H;
+          if (k === 0) c.moveTo(x, y); else c.lineTo(x, y);
+        }
+        c.stroke();
+      }
+    }
+
+    //Управление 
+    function toggleRun() {
+      running.value = !running.value;
+      if (running.value) {
+        lastTime = 0;
+        rafId = requestAnimationFrame(loop);
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+    }
+    function step() {
+      if (running.value) return;
+      sim.step(0.1, params.speed);
+      syncUI();
+      render();
+      renderChart();
+    }
+    function reset() {
+      running.value = false;
+      if (rafId) cancelAnimationFrame(rafId);
+      // Применяем текущие параметры слайдеров к вирусу
+      virus.infectionRadius = params.infectionRadius;
+      virus.infectionChance = params.infectionChance;
+      virus.recoveryTime    = params.recoveryTime;
+      virus.deathRate       = params.deathRate;
+      sim.populate(params.population);
+      syncUI();
+      render();
+      renderChart();
+    }
+
+    //Взаимодействие с canvas
+    function getMouse(e) {
+      const r = canvas.value.getBoundingClientRect();
+      return {
+        x: (e.clientX - r.left) * (sim.width  / r.width),
+        y: (e.clientY - r.top)  * (sim.height / r.height),
+      };
+    }
+    function onCanvasClick(e) {
+      const m = getMouse(e);
+      sim.infectAt(m.x, m.y);
+      if (!running.value) { syncUI(); render(); }
+    }
+    function onCanvasMove(e) {
+      const m = getMouse(e);
+      hovered.value = sim.findNear(m.x, m.y, 14);
+      if (!running.value) render();
+    }
+
+    //Синхронизация параметров в реальном времени
+    watch(() => params.infectionRadius, v => virus.infectionRadius = v);
+    watch(() => params.infectionChance, v => virus.infectionChance = v);
+    watch(() => params.recoveryTime,    v => virus.recoveryTime = v);
+    watch(() => params.deathRate,       v => virus.deathRate = v);
+
+    //Вычисляемые свойства
+    const progressPct = computed(() => {
+      const total = params.population || 1;
+      const done = stats_.recovered + stats_.dead;
+      return Math.min(100, (done / total) * 100);
+    });
+
+    const inspectorText = computed(() => {
+      const p = hovered.value;
+      if (!p) return '<span style="color:#8b949e">Наведите курсор на точку, чтобы увидеть её состояние и характеристики.</span>';
+      const elapsed = p.infectedAt !== null ? (Math.floor(sim.tick) - p.infectedAt) : 0;
+      const remain  = p.isInfected ? Math.max(0, Math.ceil(virus.recoveryTime - elapsed)) : 0;
+      return [
+        `<span class="key">id:</span>      <span class="val">${p.id}</span>`,
+        `<span class="key">состояние:</span> <b>${p.label}</b>`,
+        `<span class="key">позиция:</span>  <span class="val">(${p.x.toFixed(0)}, ${p.y.toFixed(0)})</span>`,
+        `<span class="key">скорость:</span> <span class="val">(${p.vx.toFixed(2)}, ${p.vy.toFixed(2)})</span>`,
+        p.infectedAt !== null ? `<span class="key">болеет:</span>   <span class="val">${elapsed}с, осталось ~${remain}с</span>` : '',
+      ].filter(Boolean).join('<br>');
+    });
+
+    //Графический тикер (даже в паузе не «висит»)
+    let chartTimer = null;
+
+    onMounted(() => {
+      ctx.value = canvas.value.getContext('2d');
+      chartCtx.value = chart.value.getContext('2d');
+      reset();
+      // Авто-старт
+      nextTick(() => toggleRun());
+      // Периодическая перерисовка графика
+      chartTimer = setInterval(renderChart, 250);
+    });
+    onUnmounted(() => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (chartTimer) clearInterval(chartTimer);
+    });
+
+    return {
+      canvas, chart,
+      params, pctChance, pctDeath,
+      running, tick,
+      stats: stats_,
+      hovered, inspectorText, progressPct,
+      toggleRun, step, reset,
+      onCanvasClick, onCanvasMove,
+    };
+  }
+}).mount('#app');
+</script>
+</body>
+</html>
